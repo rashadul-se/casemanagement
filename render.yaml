@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: refuge-network
+    runtime: docker
+    healthCheckPath: /healthz
+    disk: {name: data, mountPath: /data, sizeGB: 1}   # SQLite needs a persistent disk (paid plan)
+    envVars:
+      - {key: APP_ENV, value: production}
+      - {key: DB_PATH, value: /data/refuge.db}
+      - {key: SECRET_KEY, generateValue: true}
+      - {key: DATA_KEY, sync: false}          # python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"
+      - {key: ADMIN_PASSWORD, sync: false}
+      - {key: REDIS_URL, fromService: {type: keyvalue, name: refuge-cache, property: connectionString}}
+      - {key: OUTBOX_TO, sync: false}
+      - {key: SMTP_HOST, sync: false}
+  - type: keyvalue
+    name: refuge-cache
+    ipAllowList: []
+    plan: free
+    maxmemoryPolicy: allkeys-lru

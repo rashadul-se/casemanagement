@@ -1,0 +1,6 @@
+flask==3.0.3
+gunicorn==22.0.0
+cryptography>=42
+numpy>=1.26
+redis>=5
+defusedxml>=0.7.1
