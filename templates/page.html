@@ -1,0 +1,19 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf" content="{{ csrf }}"><title>{{ title }} - Refuge Network</title><link rel="stylesheet" href="/static/app.css">
+{% if points is defined %}<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">{% endif %}</head>
+<body style="--c:{{ color }}"><header><b>Refuge Network</b><span>{{ 'Staff mode' if user else 'Guest / investor mode' }}</span><span id="net"></span><button id="menu" aria-label="Open menu">Menu</button></header>
+<main><h1>{{ title }}</h1>{% if note %}<p class="note">{{ note }}</p>{% endif %}
+{% if kpis %}<section class="kpis">{% for k, v in kpis %}<div><small>{{ k }}</small><b>{{ v }}</b></div>{% endfor %}</section>{% endif %}
+{% if points is defined %}<div id="map" data-points='{{ points|tojson }}'></div>{% endif %}
+{% for f in forms or [] %}<form method="post" action="{{ f.action }}" {% if f.offline %}data-offline="{{ f.offline }}"{% endif %} {% if f.file %}enctype="multipart/form-data"{% endif %}>
+<h2>{{ f.title }}</h2><input type="hidden" name="_csrf" value="{{ csrf }}">
+{% for n, l, t in f.fields %}<label>{{ l }}{% if t is string %}<input name="{{ n }}" type="{{ {'num':'number','text':'text','date':'date','file':'file','pw':'password'}[t] }}" {% if t == 'num' %}step="any" inputmode="decimal"{% endif %}>
+{% else %}<select name="{{ n }}">{% for o in t %}<option>{{ o }}</option>{% endfor %}</select>{% endif %}</label>{% endfor %}
+<button>{{ f.submit or 'Save' }}</button></form>{% endfor %}
+{% for t in tables or [] %}<section><h2>{{ t.title }}</h2><div class="scroll"><table><tr>{% for c in t.cols %}<th>{{ c }}</th>{% endfor %}</tr>
+{% for r in t.rows %}<tr>{% for c in r %}<td>{% if c is mapping %}{% if c.bar is defined %}<progress value="{{ c.bar }}" max="{{ c.max }}"></progress> {{ c.bar }}
+{% elif c.post is defined %}<form method="post" action="{{ c.post }}"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="sm">{{ c.text }}</button></form>
+{% else %}<a href="{{ c.href }}">{{ c.text }}</a>{% endif %}{% else %}{{ c }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</table></div></section>{% endfor %}</main>
+<aside id="side">{% for t in tabs %}<a href="{{ t.url }}" style="--c:{{ t.color }}" class="{{ 'on' if t.url == path }}">{{ t.label }}<small>{{ t.mood }}</small></a>{% endfor %}
+{% if user %}<form method="post" action="/logout"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="sm">Sign out {{ user }}</button></form>{% else %}<a href="/login" style="--c:#475569">Staff sign-in<small>slate: control</small></a>{% endif %}</aside>
+{% if points is defined %}<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>{% endif %}<script src="/static/app.js"></script></body></html>
