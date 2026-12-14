@@ -6,4 +6,4 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 USER app
-CMD gunicorn app:app -b 0.0.0.0:${PORT:-10000} -w 2 --threads 4 --access-logfile -
+CMD gunicorn app:app --preload -b 0.0.0.0:${PORT:-10000} -w 2 --threads 4 --access-logfile -
