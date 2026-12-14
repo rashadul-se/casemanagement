@@ -13,6 +13,7 @@ services:
       - {key: REDIS_URL, fromService: {type: keyvalue, name: refuge-cache, property: connectionString}}
       - {key: OUTBOX_TO, sync: false}
       - {key: SMTP_HOST, sync: false}
+      # Test/staging deploys only (fictional data, see README): SEED_TEST_DATA=1 and TEST_USER_PASSWORD, set in the dashboard, not here.
   - type: keyvalue
     name: refuge-cache
     ipAllowList: []

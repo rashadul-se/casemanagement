@@ -15,6 +15,8 @@ app.config.update(SECRET_KEY=config.SECRET_KEY, SESSION_COOKIE_HTTPONLY=True, SE
 logging.basicConfig(level=logging.INFO)
 db = Store(config.DB_PATH, config.DATA_KEY); db.init(config.ADMIN_PASSWORD)
 cache = Cache(config.REDIS_URL)
+if os.getenv("SEED_TEST_DATA") == "1":   # opt-in fictional sci-fi/YA test data; skipped if the DB already has cases
+    from seeds import scifi_ya; logging.info("test seed: %s", scifi_ya.seed_from_env(db))
 
 CHART = ["A-Cash", "A-Inventory", "L-Payables", "Q-Capital", "I-Donations", "I-Grants", "E-Supplies", "E-Programs", "E-Salaries"]
 OPTS = dict(origin=list(config.CENTROIDS) + ["unknown"], age_band=["toddler", "child", "teen", "young_adult", "adult"],
