@@ -13,6 +13,7 @@
 {% if left %}<aside class="fin" aria-label="Financial statements"><h2>Financial statements</h2>{% for t in left %}<details class="card" data-k="l{{ loop.index }}" open><summary>{{ t.title }}</summary>{{ tbl(t, csrf) }}</details>{% endfor %}</aside>{% endif %}
 <main><h1>{{ title }}</h1>{% if note %}<p class="note">{{ note }}</p>{% endif %}
 {% if kpis %}<section class="kpis">{% for k, v in kpis %}<div><small>{{ k }}</small><b>{{ v }}</b></div>{% endfor %}</section>{% endif %}
+{% if facts %}<details class="card" data-k="facts" open><summary>Case details</summary><dl class="facts">{% for k, v in facts %}<div><dt>{{ k }}</dt><dd>{{ v or "-" }}</dd></div>{% endfor %}</dl></details>{% endif %}
 {% if points is defined %}<div id="map" data-points='{{ points|tojson }}' aria-label="Map of origins"></div>{% endif %}
 {% for f in forms or [] %}<details class="card" data-k="f{{ loop.index }}" {% if loop.first or f.offline %}open{% endif %}><summary>{{ f.title }}</summary>
 <form method="post" action="{{ f.action }}" {% if f.offline %}data-offline="{{ f.offline }}"{% endif %} {% if f.file %}enctype="multipart/form-data"{% endif %}><input type="hidden" name="_csrf" value="{{ csrf }}">
