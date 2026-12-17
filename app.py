@@ -213,7 +213,10 @@ def case(i):
         st = d["reviewer"] or ("PENDING 2nd review" if d["outcome"] in decision.NEEDS_SECOND else "-")
         act = dict(post=f"/decision/{d['id']}/confirm", text="Confirm as reviewer") if st.startswith("PENDING") and session["role"] == "admin" and d["decider"] != me else ""
         drows.append([d["ts"], d["outcome"], d["decider"], st, d["reasons"], act])
-    return view(f"Case {c['code']}", kpis=[("Status", c["status"]), ("Psych level", c["psych"]), ("Risk", c["risk"]), ("Advisory outcome", rec)],
+    restricted = c["group_tag"] == "survivor" and session["role"] == "field"   # S4 pathway: field workers see the code only
+    facts = [("Case code", c["code"]), ("Name", "Restricted" if restricted else c["name"]), ("Origin", c["origin"]), ("Age band", c["age_band"]), ("Group", c["group_tag"]),
+             ("Status", c["status"]), ("Registered", c["ts"]), ("Story / notes", "Restricted (survivor pathway)" if restricted else c["notes"])]
+    return view(f"Case {c['code']}", facts=facts, kpis=[("Status", c["status"]), ("Psych level", c["psych"]), ("Risk", c["risk"]), ("Advisory outcome", rec)],
         note="Advisory only. A person decides; refusals need written reasons, a second reviewer and appeal notice.",
         forms=[dict(title="Record decision", action=f"/case/{i}/decide", submit="Save decision", fields=[("outcome", "Outcome (advisory first)", [rec] + [o for o in decision.RANK if o != rec]), ("reason", "Written reason", "text")]),
                dict(title="Adjust psychological level", action=f"/case/{i}/psych", submit="Update", fields=[("psych", "Level (step-down: one at a time)", OPTS["psych"]), ("reason", "Reason (encrypted)", "text")])],
