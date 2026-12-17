@@ -7,7 +7,7 @@ import config
 from core import vector, xmlio
 from core.cache import Cache
 from core.db import ENC, TABLES, Store
-from logic import decision, finance, mailer, optimize
+from logic import charts as gx, decision, finance, mailer, optimize
 
 app = Flask(__name__)
 app.config.update(SECRET_KEY=config.SECRET_KEY, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
@@ -15,8 +15,6 @@ app.config.update(SECRET_KEY=config.SECRET_KEY, SESSION_COOKIE_HTTPONLY=True, SE
 logging.basicConfig(level=logging.INFO)
 db = Store(config.DB_PATH, config.DATA_KEY); db.init(config.ADMIN_PASSWORD)
 cache = Cache(config.REDIS_URL)
-if os.getenv("SEED_TEST_DATA") == "1":   # opt-in fictional sci-fi/YA test data; skipped if the DB already has cases
-    from seeds import scifi_ya; logging.info("test seed: %s", scifi_ya.seed_from_env(db))
 
 CHART = ["A-Cash", "A-Inventory", "L-Payables", "Q-Capital", "I-Donations", "I-Grants", "E-Supplies", "E-Programs", "E-Salaries"]
 OPTS = dict(origin=list(config.CENTROIDS) + ["unknown"], age_band=["toddler", "child", "teen", "young_adult", "adult"],
@@ -127,17 +125,26 @@ def stats():
 @app.get("/")
 @app.get("/finance")
 def home():
-    s, f = stats(), finance.statements(db.q("SELECT account,SUM(debit) d,SUM(credit) c FROM journal GROUP BY account"))
+    s = stats(); f = finance.statements(db.q("SELECT account,SUM(debit) d,SUM(credit) c FROM journal GROUP BY account"))
     T = lambda title, cols, rows: dict(title=title, cols=cols, rows=rows)
-    return view("Refuge Network: open books", note="Guest / investor mode. Aggregated figures only; no personal data is ever shown here.",
-        kpis=[("Clients served", s["cases"]), ("Currently present", s["present"]), ("Raised", money(s["raised"])), ("Net surplus", money(f["net"]))],
-        tables=[T("Where to go", ["Area", "Link"], [["Staff (sign-in)", dict(href="/staff", text="/staff")], ["On-field", dict(href="/onfield", text="/onfield")], ["Events", dict(href="/events", text="/events")], ["Board decisions and bills", dict(href="/board", text="/board")], ["Finance", dict(href="/finance", text="/finance")]]),
-            T("Income statement", ["Line", "Amount"], [[a, money(v)] for a, v in f["inc"]] + [["Total income", money(f["ti"])]] + [[a, money(v)] for a, v in f["exp"]] + [["Total expenses", money(f["te"])], ["Net surplus", money(f["net"])]]),
+    run, trend = 0, []
+    for r in db.q("SELECT substr(ts,1,10) d,SUM(debit-credit) v FROM journal WHERE account='A-Cash' GROUP BY d ORDER BY d LIMIT 90"):
+        run += r["v"] or 0; trend.append((r["d"][5:], run))
+    charts = [dict(title="Income vs expenses", svg=gx.bars([("Income", f["ti"]), ("Expenses", f["te"]), ("Net", f["net"])])),
+              dict(title="Assets, liabilities, equity", svg=gx.bars([("Assets", f["ta"]), ("Liabilities", f["tl"]), ("Equity", f["te_q"])])),
+              dict(title="Cash in vs out", svg=gx.donut([("In", f["inflow"]), ("Out", f["outflow"])])),
+              dict(title="Fundraising progress", svg=gx.donut([("Raised", s["raised"]), ("Remaining", max(s["goal"] - s["raised"], 0))])),
+              dict(title="Cash balance over time", svg=gx.line(trend))]
+    if s["cases"] >= 5: charts.append(dict(title="Clients present vs away", svg=gx.donut([("Present", s["present"]), ("Away", s["cases"] - s["present"])])))  # no small cells
+    left = [T("Income statement", ["Line", "Amount"], [[a, money(v)] for a, v in f["inc"]] + [["Total income", money(f["ti"])]] + [[a, money(v)] for a, v in f["exp"]] + [["Total expenses", money(f["te"])], ["Net surplus", money(f["net"])]]),
             T("Balance sheet", ["Line", "Amount"], [[a, money(v)] for a, v in f["ast"]] + [["Total assets", money(f["ta"])]] + [[a, money(v)] for a, v in f["lia"]] + [["Liabilities", money(f["tl"])], ["Equity incl. surplus", money(f["te_q"])], ["Books balanced", "yes" if f["balanced"] else "NO - investigate"]]),
-            T("Cash flow", ["Line", "Amount"], [["Cash in", money(f["inflow"])], ["Cash out", money(f["outflow"])], ["Net cash movement", money(f["inflow"] - f["outflow"])]]),
-            T("Journal log (latest 50, open)", ["ID", "When", "Account", "Debit", "Credit", "Memo"], [[r["id"], r["ts"], r["account"], r["debit"], r["credit"], r["memo"]] for r in db.rows("journal", limit=50)]),
-            T("Board decisions and bills", ["Decision", "Status", "Bill"], [[r["title"], r["status"], money(r["bill"] or 0)] for r in db.rows("board", limit=20)]),
-            T("Upcoming events", ["Date", "Event", "Place"], [[r["date"], r["title"], r["place"]] for r in db.rows("events", order="date", limit=10)])])
+            T("Cash flow", ["Line", "Amount"], [["Cash in", money(f["inflow"])], ["Cash out", money(f["outflow"])], ["Net cash movement", money(f["inflow"] - f["outflow"])]])]
+    return view("Refuge Network: open books", note="Guest / investor mode. Aggregated figures only; no personal data is ever shown here.",
+        kpis=[("Clients served", s["cases"]), ("Currently present", s["present"]), ("Raised", money(s["raised"])), ("Net surplus", money(f["net"]))], left=left, charts=charts,
+        tables=[T("A. Journal log (latest 50, open)", ["ID", "When", "Account", "Debit", "Credit", "Memo"], [[r["id"], r["ts"], r["account"], r["debit"], r["credit"], r["memo"]] for r in db.rows("journal", limit=50)]),
+                T("B. Board decisions and bills", ["Decision", "Status", "Bill"], [[r["title"], r["status"], money(r["bill"] or 0)] for r in db.rows("board", limit=20)]),
+                T("C. Upcoming events", ["Date", "Event", "Place"], [[r["date"], r["title"], r["place"]] for r in db.rows("events", order="date", limit=10)]),
+                T("Where to go", ["Area", "Link"], [["Staff (sign-in)", dict(href="/staff", text="/staff")], ["On-field", dict(href="/onfield", text="/onfield")], ["Events", dict(href="/events", text="/events")], ["Board decisions and bills", dict(href="/board", text="/board")], ["Finance", dict(href="/finance", text="/finance")]])])
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
