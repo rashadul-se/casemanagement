@@ -1,0 +1,15 @@
+account,debit,credit,memo
+A-Cash,50000,0,Opening capital
+Q-Capital,0,50000,Opening capital
+A-Cash,4200,0,Winter appeal
+I-Donations,0,4200,Winter appeal
+A-Cash,15000,0,Programme grant
+I-Grants,0,15000,Programme grant
+E-Supplies,3800,0,Blankets and kits
+A-Cash,0,3800,Blankets and kits
+E-Salaries,6000,0,"Staff, month 1"
+A-Cash,0,6000,"Staff, month 1"
+E-Programs,2500,0,Training workshops
+A-Cash,0,2500,Training workshops
+A-Inventory,1200,0,Stock on credit
+L-Payables,0,1200,Stock on credit

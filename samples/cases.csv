@@ -1,0 +1,17 @@
+code,origin,age_band,group_tag,psych,risk,name,notes
+SF-001,Syria,teen,unaccompanied,3,moderate,Ilen Marsh,DUMMY. Story: The Glass Tide. Dome-city flooded; crossed by cargo skiff alone.
+SF-002,Syria,toddler,family,2,low,Pip Marsh,"DUMMY. Story: The Glass Tide. Younger sibling of SF-001, travelling with an aunt."
+SF-003,Ukraine,adult,family,2,low,Anwen Kest,DUMMY. Story: Orbit of Ash. Station medic; needs credential recognition.
+SF-004,Afghanistan,child,unaccompanied,4,moderate,Tavi Renn,DUMMY. Story: The Lantern Engine. Nightmares after a reactor blackout; sleeps with a lamp.
+SF-005,South Sudan,young_adult,individual,2,low,Okoye Vane,DUMMY. Story: Seeds of Kepler Row. Hydroponic farmer seeking land and tools.
+SF-006,Myanmar,adult,community,3,moderate,Mei-Lan Drummond,DUMMY. Story: The Quiet Fleet. Leads a 40-person convoy; needs community housing.
+SF-007,Somalia,teen,disability,3,moderate,Jax Orellan,DUMMY. Story: Static Choir. Lost hearing in a drive-core accident; needs assistive devices.
+SF-008,DR Congo,child,family,2,low,Nia Ostrander,DUMMY. Story: Moonwell Summer. Missed a year of school; wants a library card.
+SF-009,Eritrea,young_adult,survivor,4,high,Sable Quill,"DUMMY. Story: Ledger of Salt. Escaped forced labour on a mining barge; survivor pathway, restricted."
+SF-010,Yemen,adult,individual,1,low,Corin Thale,DUMMY. Story: The Cartographer's Debt. Mapmaker seeking work and language classes.
+SF-011,Venezuela,toddler,family,1,low,Bea Halloran,DUMMY. Story: Greenhouse Lullaby. Born in transit; vaccination catch-up needed.
+SF-012,Ethiopia,adult,family,2,low,Rafe Almond,DUMMY. Story: Long Way to Vesper. Father of three with baking skills.
+SF-013,Syria,teen,individual,3,high,Lio Draven,DUMMY. Story: Smoke Signal. Linked to a smuggler crew; protection assessment needed.
+SF-014,Ukraine,child,disability,2,low,Mira Voss,DUMMY. Story: The Paper Satellite. Wheelchair user; needs step-free housing.
+SF-015,Afghanistan,adult,survivor,3,moderate,Hale Brightwater,DUMMY. Story: Redshift Border. Injury documentation with consent; restricted.
+SF-016,Myanmar,young_adult,individual,1,low,Tess Okonkwo,DUMMY. Story: Apprentice of the Tide Clock. Seeks apprenticeship; ageing-out planning.
