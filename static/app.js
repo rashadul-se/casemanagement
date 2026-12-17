@@ -1,5 +1,18 @@
 const $ = s => document.querySelector(s), net = $('#net');
-$('#menu').onclick = () => $('#side').classList.toggle('open');
+
+// ---- UI: drawer, expand/collapse, density, remembered state, row clamping ----
+const side = $('#side'), scrim = $('#scrim'), ls = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+const drawer = on => { side.classList.toggle('open', on); scrim.classList.toggle('on', on); $('#menu').setAttribute('aria-expanded', on); };
+$('#menu').onclick = () => drawer(!side.classList.contains('open')); scrim.onclick = () => drawer(false);
+addEventListener('keydown', e => { if (e.key === 'Escape') drawer(false); });
+const cards = [...document.querySelectorAll('details.card')], ui = JSON.parse(ls('ui') || '{}'), pk = location.pathname + ':';
+cards.forEach(d => { const k = pk + d.dataset.k; if (k in ui) d.open = ui[k]; d.addEventListener('toggle', () => { ui[k] = d.open; ls('ui', JSON.stringify(ui)); }); });
+const ex = $('#expand'); ex.onclick = () => { const on = ex.getAttribute('aria-pressed') !== 'true'; cards.forEach(d => d.open = on); ex.setAttribute('aria-pressed', on); ex.textContent = on ? 'Collapse all' : 'Expand all'; };
+const dn = $('#density'), setD = c => { document.body.classList.toggle('compact', c); dn.textContent = c ? 'Comfortable' : 'Compact'; ls('compact', c ? '1' : '0'); }; setD(ls('compact') === '1'); dn.onclick = () => setD(!document.body.classList.contains('compact'));
+document.querySelectorAll('table[data-clamp]').forEach(t => {            // render 8 rows first; the rest on demand
+  const r = [...t.tBodies[0].rows]; if (r.length <= 8) return; r.slice(8).forEach(x => x.hidden = true);
+  const b = document.createElement('button'); b.className = 'ghost sm'; b.textContent = 'Show all ' + r.length; b.onclick = () => { r.forEach(x => x.hidden = false); b.remove(); }; t.parentElement.after(b);
+});
 const upd = () => { net.className = navigator.onLine ? 'ok' : 'bad' }; upd();
 const get = () => JSON.parse(localStorage.getItem('queue') || '[]'), put = q => localStorage.setItem('queue', JSON.stringify(q));
 const esc = s => String(s).replace(/[<>&'"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&apos;','"':'&quot;'}[c]));
