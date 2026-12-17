@@ -1,4 +1,4 @@
-import csv, io, logging, os, secrets, tempfile, time
+import csv, gzip, io, logging, os, secrets, tempfile, time
 from functools import wraps
 from flask import Flask, Response, abort, redirect, render_template, request, send_file, send_from_directory, session
 from werkzeug.exceptions import HTTPException
@@ -7,14 +7,16 @@ import config
 from core import vector, xmlio
 from core.cache import Cache
 from core.db import ENC, TABLES, Store
-from logic import charts as gx, decision, finance, importer, mailer, optimize
+from logic import charts as gx, decision, finance, importer, mailer, optimize, procedure
 
 app = Flask(__name__)
 app.config.update(SECRET_KEY=config.SECRET_KEY, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                  SESSION_COOKIE_SECURE=config.PROD, MAX_CONTENT_LENGTH=2_000_000, PERMANENT_SESSION_LIFETIME=28800)
+                  SESSION_COOKIE_SECURE=config.PROD, SEND_FILE_MAX_AGE_DEFAULT=3600, MAX_CONTENT_LENGTH=2_000_000, PERMANENT_SESSION_LIFETIME=28800)
 logging.basicConfig(level=logging.INFO)
 db = Store(config.DB_PATH, config.DATA_KEY); db.init(config.ADMIN_PASSWORD)
 cache = Cache(config.REDIS_URL)
+vindex = vector.Index()
+COMPRESS = {"text/html", "text/css", "text/javascript", "application/javascript", "application/xml", "text/csv"}
 
 CHART = ["A-Cash", "A-Inventory", "L-Payables", "Q-Capital", "I-Donations", "I-Grants", "E-Supplies", "E-Programs", "E-Salaries"]
 OPTS = dict(origin=list(config.CENTROIDS) + ["unknown"], age_band=["toddler", "child", "teen", "young_adult", "adult"],
@@ -50,12 +52,12 @@ DEFAULT = {"procurement": {"status": "ordered"}, "fulfilment": {"status": "pendi
 # ---------- security ----------
 _hits = {}
 def throttle(ip):
+    if len(_hits) > 10000: _hits.clear()
     now = time.time(); h = [t for t in _hits.get(ip, []) if now - t < 60] + [now]; _hits[ip] = h; return len(h) > 8
 
 @app.before_request
-def guard():
-    session.setdefault("csrf", secrets.token_hex(16))
-    if request.method in ("POST", "PUT", "DELETE") and not secrets.compare_digest(request.form.get("_csrf") or request.headers.get("X-CSRF", ""), session["csrf"]):
+def guard():   # no session is created for plain GETs, so guest pages stay cookie-free and cacheable
+    if request.method in ("POST", "PUT", "DELETE") and not secrets.compare_digest((request.form.get("_csrf") or request.headers.get("X-CSRF", "")).encode(), session.get("csrf", "\0").encode()):
         abort(400, "Invalid CSRF token")
 
 @app.after_request
@@ -64,6 +66,9 @@ def headers(r):
         "Permissions-Policy": "geolocation=(), camera=()", "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
         "Content-Security-Policy": "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com; connect-src 'self'; frame-ancestors 'none'; form-action 'self'"})
     if "role" in session: r.headers["Cache-Control"] = "no-store"
+    elif request.method == "GET" and request.path in ("/", "/finance") and r.status_code == 200: r.headers["Cache-Control"] = "public, max-age=20, stale-while-revalidate=60"
+    if r.status_code == 200 and not r.direct_passthrough and r.mimetype in COMPRESS and "gzip" in request.headers.get("Accept-Encoding", "") and "Content-Encoding" not in r.headers and len(r.get_data()) > 1024:
+        r.set_data(gzip.compress(r.get_data(), 5)); r.headers["Content-Encoding"] = "gzip"; r.headers["Vary"] = "Accept-Encoding"
     return r
 
 def need(*roles):
@@ -81,9 +86,10 @@ def err(e): return view(f"{e.code} {e.name}", note=e.description), e.code
 
 def view(title, **kw):
     role = session.get("role")
+    if kw.get("forms") and "csrf" not in session: session["csrf"] = secrets.token_hex(16)
     tabs = [dict(label=l, url=u, color=c, mood=m) for l, u, c, m, r in TABS if r is None or role == "admin" or role in r]
     color = next((t["color"] for t in tabs if t["url"] != "/" and request.path.startswith(t["url"])), "#0f766e")
-    return render_template("page.html", title=title, tabs=tabs, color=color, csrf=session["csrf"], user=session.get("name"), path=request.path, **kw)
+    return render_template("page.html", title=title, tabs=tabs, color=color, csrf=session.get("csrf", ""), user=session.get("name"), path=request.path, **kw)
 
 # ---------- helpers ----------
 def clean(d):
@@ -122,9 +128,7 @@ def stats():
     return cache.get_or_set("stats", 30, build)
 
 # ---------- public (guest / investor mode) ----------
-@app.get("/")
-@app.get("/finance")
-def home():
+def _home():
     s = stats(); f = finance.statements(db.q("SELECT account,SUM(debit) d,SUM(credit) c FROM journal GROUP BY account"))
     T = lambda title, cols, rows: dict(title=title, cols=cols, rows=rows)
     run, trend = 0, []
@@ -145,6 +149,11 @@ def home():
                 T("B. Board decisions and bills", ["Decision", "Status", "Bill"], [[r["title"], r["status"], money(r["bill"] or 0)] for r in db.rows("board", limit=20)]),
                 T("C. Upcoming events", ["Date", "Event", "Place"], [[r["date"], r["title"], r["place"]] for r in db.rows("events", order="date", limit=10)]),
                 T("Where to go", ["Area", "Link"], [["Staff (sign-in)", dict(href="/staff", text="/staff")], ["On-field", dict(href="/onfield", text="/onfield")], ["Events", dict(href="/events", text="/events")], ["Board decisions and bills", dict(href="/board", text="/board")], ["Finance", dict(href="/finance", text="/finance")]])])
+
+@app.get("/")
+@app.get("/finance")
+def home():   # guests get the rendered page from cache (20 s); signed-in users always get a fresh one
+    return _home() if "role" in session else cache.get_or_set("html:" + request.path, 20, _home)
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -204,8 +213,10 @@ def cases():
 def case(i):
     c = (db.rows("cases", "id=?", (i,)) or [None])[0] or abort(404)
     rec, why = decision.vet(c); me = session["name"]
-    sim = vector.search(vector.embed(profile(c)), [(r["case_id"], r["blob"]) for r in db.q("SELECT case_id,blob FROM vec WHERE case_id!=? ORDER BY id DESC LIMIT 5000", (i,))])
-    prec = [dict(db.q("SELECT c.code,c.origin,(SELECT outcome FROM decisions WHERE case_id=c.id ORDER BY id DESC LIMIT 1) o FROM cases c WHERE c.id=?", (cid,))[0], s=round(s, 2)) for cid, s in sim]
+    vindex.sync(db); sim = vindex.search(vector.embed(profile(c)), 5, skip=i)
+    ids = [cid for cid, _ in sim]
+    info = {r["id"]: r for r in db.q(f"SELECT c.id,c.code,c.origin,(SELECT outcome FROM decisions WHERE case_id=c.id ORDER BY id DESC LIMIT 1) o FROM cases c WHERE c.id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
+    prec = [dict(info[cid], s=round(sc, 2)) for cid, sc in sim if cid in info]
     votes = [p["o"] for p in prec if p["o"]]; top = max(set(votes), key=votes.count) if votes else "none yet"
     decs = db.rows("decisions", "case_id=?", (i,))
     drows = []
@@ -224,7 +235,7 @@ def case(i):
                 dict(title=f"Similar past cases (precedent leans: {top})", cols=["Code", "Origin", "Decision", "Similarity"], rows=[[p["code"], p["origin"], p["o"] or "undecided", p["s"]] for p in prec]),
                 dict(title="Decision history", cols=["When", "Outcome", "By", "Review", "Reasons", ""], rows=drows),
                 dict(title="Check-in timeline", cols=["When", "Event", "Note"], rows=[[r["ts"], r["kind"], r["note"]] for r in db.rows("checkins", "case_id=?", (i,), limit=30)]),
-                dict(title="Court", cols=["When", "Stage", "Hearing"], rows=[[r["ts"], r["stage"], r["hearing_date"]] for r in db.rows("court", "case_id=?", (i,))])])
+                dict(title="Court", cols=["ID", "When", "Stage", "Hearing"], rows=[[dict(href=f"/judicial/{r['id']}", text=f"#{r['id']}"), r["ts"], r["stage"], r["hearing_date"]] for r in db.rows("court", "case_id=?", (i,))])])
 
 @app.post("/case/<int:i>/decide")
 @need("staff")
@@ -289,6 +300,7 @@ def module(name):
         if "code" in d: c = db.q("SELECT id FROM cases WHERE code=?", (d["code"],)); d["case_id"] = c[0]["id"] if c else None
         for k, v in DEFAULT.get(name, {}).items(): d.setdefault(k, v)
         db.insert(t, d); cache.drop("stats"); return redirect(request.path)
+    if name == "court": return judicial_list(can)
     cols = [c for c in ["id", "ts"] + TABLES[t] if c not in HIDE]; head, body = cols[:], []
     if name in ("procurement", "board", "inventory"): head.append("Action" if name != "inventory" else "Suggested reorder")
     for r in db.rows(t, limit=200):
@@ -306,6 +318,43 @@ def module(name):
         if name == "fundraising": forms.append(dict(title="Record donation (anonymous)", action="/act/donate", submit="Record", fields=[("campaign", "Campaign", dyn("campaign")), ("amount", "Amount", ["10", "50", "100", "500"])]))
         if name == "fulfilment": forms.append(dict(title="Allocate stock by priority", action="/act/allocate", submit="Allocate", fields=[]))
     return view(title, forms=forms, tables=tables)
+
+def judicial_list(can):
+    g = request.args; stage, code, when = g.get("stage", "All"), g.get("code", "All"), g.get("when", "All"); today = time.strftime("%Y-%m-%d"); w, a = [], []
+    if stage in OPTS["stage"]: w.append("c.stage=?"); a.append(stage)
+    if code != "All": w.append("k.code=?"); a.append(code)
+    if when == "Upcoming": w.append("c.hearing_date>=?"); a.append(today)
+    if when == "Past": w.append("c.hearing_date<? AND c.hearing_date!=''"); a.append(today)
+    rows = db.q("SELECT c.id,k.code,c.stage,c.hearing_date FROM court c LEFT JOIN cases k ON k.id=c.case_id" + (" WHERE " + " AND ".join(w) if w else "") + " ORDER BY c.id DESC LIMIT 200", a)
+    codes = [r["code"] for r in db.q("SELECT DISTINCT k.code FROM court c JOIN cases k ON k.id=c.case_id ORDER BY k.code LIMIT 300")]
+    forms = [dict(title="Filter", method="get", action="/judicial", submit="Apply filter", cur=dict(stage=stage, code=code, when=when), fields=[("stage", "Stage", ["All"] + OPTS["stage"]), ("code", "Case", ["All"] + codes), ("when", "Hearing", ["All", "Upcoming", "Past"])])]
+    if can: forms.append(dict(title="Open a new procedure", action="/judicial", fields=resolve(MOD["court"][3]), submit="Save"))
+    last = len(procedure.ORDER) - 1
+    return view("Judicial procedures", note="Tap an ID to open its procedure and next steps. Notes are encrypted.", forms=forms,
+        kpis=[("Showing", len(rows)), ("Upcoming hearings", one("SELECT COUNT(*) v FROM court WHERE hearing_date>=?", (today,)))],
+        tables=[dict(title="Procedures", cols=["ID", "Case", "Stage", "Progress", "Hearing"], rows=[[dict(href=f"/judicial/{r['id']}", text=f"#{r['id']}"), r["code"] or "-", r["stage"], dict(bar=procedure.ORDER.index(r["stage"]) if r["stage"] in procedure.ORDER else 0, max=last), r["hearing_date"] or "-"] for r in rows])])
+
+@app.get("/judicial/<int:i>")
+@need("staff")
+def procedure_page(i):
+    r = (db.rows("court", "id=?", (i,)) or [None])[0] or abort(404)
+    k = (db.q("SELECT id,code,group_tag,psych,risk FROM cases WHERE id=?", (r["case_id"],)) or [{}])[0]; nxt = procedure.NEXT.get(r["stage"], [])
+    hist = db.rows("court", "case_id=?", (r["case_id"],), order="id") if r["case_id"] else [r]
+    forms = [dict(title="Move to the next step", action=f"/judicial/{i}/advance", submit="Advance", fields=[("stage", "Next stage", nxt), ("hearing_date", "Hearing date", "date"), ("note", "Written reason (required for ruling or closing)", "text")])] if nxt else []
+    return view(f"Procedure #{i}", forms=forms, facts=[("Case", k.get("code", "-")), ("Stage", r["stage"]), ("Hearing date", r["hearing_date"]), ("Group", k.get("group_tag")), ("Psych level / risk", f"{k.get('psych', '-')} / {k.get('risk', '-')}"),
+        ("Guiding principle", procedure.PRINCIPLE.get(r["stage"], "-")), ("Note (encrypted)", r["note"])],
+        tables=[dict(title=f"Steps for the {r['stage']} stage", cols=["Step", "What to do"], rows=[list(x) for x in procedure.STEPS.get(r["stage"], [])]),
+                dict(title="Procedure history for this case", cols=["ID", "Stage", "Hearing", "When"], rows=[[dict(href=f"/judicial/{h['id']}", text=("-> " if h["id"] == i else "") + f"#{h['id']}"), h["stage"], h["hearing_date"] or "-", h["ts"]] for h in hist]),
+                dict(title="Fair-hearing guarantees (every stage)", cols=["Guarantee", "Meaning"], rows=[list(x) for x in procedure.GUARANTEES]),
+                dict(title="Related", cols=["Link"], rows=[[dict(href=f"/case/{k['id']}", text="Open case file")]] if k.get("id") else [])])
+
+@app.post("/judicial/<int:i>/advance")
+@need("staff")
+def advance(i):
+    r = (db.rows("court", "id=?", (i,)) or [None])[0] or abort(404); to, note = request.form.get("stage", ""), request.form.get("note", "")[:500]
+    if to not in procedure.NEXT.get(r["stage"], []): abort(400, "That step is not allowed from this stage.")
+    if to in ("ruling", "closed") and not note.strip(): abort(400, "A written reason is required for a ruling or closing.")
+    return redirect(f"/judicial/{db.insert('court', {'case_id': r['case_id'], 'stage': to, 'hearing_date': request.form.get('hearing_date', ''), 'note': note})}")
 
 @app.post("/act/receive/<int:i>")
 @need("staff", "finance")
