@@ -1,19 +1,25 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="csrf" content="{{ csrf }}"><title>{{ title }} - Refuge Network</title><link rel="stylesheet" href="/static/app.css">
-{% if points is defined %}<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">{% endif %}</head>
-<body style="--c:{{ color }}"><header><b>Refuge Network</b><span>{{ 'Staff mode' if user else 'Guest / investor mode' }}</span><span id="net"></span><button id="menu" aria-label="Open menu">Menu</button></header>
+{% macro tbl(t, csrf) %}<div class="scroll"><table data-clamp><thead><tr>{% for c in t.cols %}<th>{{ c }}</th>{% endfor %}</tr></thead><tbody>
+{% for r in t.rows %}<tr>{% for c in r %}<td data-label="{{ t.cols[loop.index0] }}">{% if c is mapping %}{% if c.bar is defined %}<progress value="{{ c.bar }}" max="{{ c.max }}"></progress> <span class="num">{{ c.bar }}</span>
+{% elif c.post is defined %}<form method="post" action="{{ c.post }}"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="ghost sm">{{ c.text }}</button></form>
+{% else %}<a href="{{ c.href }}">{{ c.text }}</a>{% endif %}{% else %}{{ c }}{% endif %}</td>{% endfor %}</tr>{% else %}<tr class="empty"><td colspan="{{ t.cols|length }}">No entries yet</td></tr>{% endfor %}</tbody></table></div>{% endmacro %}
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="csrf" content="{{ csrf }}"><meta name="color-scheme" content="light dark"><title>{{ title }} - Refuge Network</title>
+<link rel="stylesheet" href="/static/app.css">{% if points is defined %}<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">{% endif %}</head>
+<body style="--c:{{ color }}"><div class="scrim" id="scrim"></div>
+<header class="bar"><a class="brand" href="/"><i></i>Refuge Network</a><span class="pill">{{ 'Staff' if user else 'Guest / investor' }}</span><span id="net" class="net" role="status"></span>
+<button class="ghost" id="expand" title="Expand or collapse all sections" aria-pressed="false">Expand all</button><button class="ghost" id="density" title="Comfortable or compact">Compact</button>
+<button class="icon" id="menu" aria-label="Menu" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></header>
+<div class="shell{% if left %} has-fin{% endif %}">
+{% if left %}<aside class="fin" aria-label="Financial statements"><h2>Financial statements</h2>{% for t in left %}<details class="card" data-k="l{{ loop.index }}" open><summary>{{ t.title }}</summary>{{ tbl(t, csrf) }}</details>{% endfor %}</aside>{% endif %}
 <main><h1>{{ title }}</h1>{% if note %}<p class="note">{{ note }}</p>{% endif %}
 {% if kpis %}<section class="kpis">{% for k, v in kpis %}<div><small>{{ k }}</small><b>{{ v }}</b></div>{% endfor %}</section>{% endif %}
-{% if points is defined %}<div id="map" data-points='{{ points|tojson }}'></div>{% endif %}
-{% for f in forms or [] %}<form method="post" action="{{ f.action }}" {% if f.offline %}data-offline="{{ f.offline }}"{% endif %} {% if f.file %}enctype="multipart/form-data"{% endif %}>
-<h2>{{ f.title }}</h2><input type="hidden" name="_csrf" value="{{ csrf }}">
-{% for n, l, t in f.fields %}<label>{{ l }}{% if t is string %}<input name="{{ n }}" type="{{ {'num':'number','text':'text','date':'date','file':'file','pw':'password'}[t] }}" {% if t == 'num' %}step="any" inputmode="decimal"{% endif %}>
-{% else %}<select name="{{ n }}">{% for o in t %}<option>{{ o }}</option>{% endfor %}</select>{% endif %}</label>{% endfor %}
-<button>{{ f.submit or 'Save' }}</button></form>{% endfor %}
-{% for t in tables or [] %}<section><h2>{{ t.title }}</h2><div class="scroll"><table><tr>{% for c in t.cols %}<th>{{ c }}</th>{% endfor %}</tr>
-{% for r in t.rows %}<tr>{% for c in r %}<td>{% if c is mapping %}{% if c.bar is defined %}<progress value="{{ c.bar }}" max="{{ c.max }}"></progress> {{ c.bar }}
-{% elif c.post is defined %}<form method="post" action="{{ c.post }}"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="sm">{{ c.text }}</button></form>
-{% else %}<a href="{{ c.href }}">{{ c.text }}</a>{% endif %}{% else %}{{ c }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</table></div></section>{% endfor %}</main>
-<aside id="side">{% for t in tabs %}<a href="{{ t.url }}" style="--c:{{ t.color }}" class="{{ 'on' if t.url == path }}">{{ t.label }}<small>{{ t.mood }}</small></a>{% endfor %}
-{% if user %}<form method="post" action="/logout"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="sm">Sign out {{ user }}</button></form>{% else %}<a href="/login" style="--c:#475569">Staff sign-in<small>slate: control</small></a>{% endif %}</aside>
+{% if points is defined %}<div id="map" data-points='{{ points|tojson }}' aria-label="Map of origins"></div>{% endif %}
+{% for f in forms or [] %}<details class="card" data-k="f{{ loop.index }}" {% if loop.first or f.offline %}open{% endif %}><summary>{{ f.title }}</summary>
+<form method="post" action="{{ f.action }}" {% if f.offline %}data-offline="{{ f.offline }}"{% endif %} {% if f.file %}enctype="multipart/form-data"{% endif %}><input type="hidden" name="_csrf" value="{{ csrf }}">
+<div class="fields">{% for n, l, t in f.fields %}<label><span>{{ l }}</span>{% if t is string %}<input name="{{ n }}" type="{{ {'num':'number','text':'text','date':'date','file':'file','pw':'password'}[t] }}" {% if t == 'num' %}step="any" inputmode="decimal"{% endif %}>
+{% else %}<select name="{{ n }}">{% for o in t %}<option>{{ o }}</option>{% endfor %}</select>{% endif %}</label>{% endfor %}</div><button class="primary">{{ f.submit or 'Save' }}</button></form></details>{% endfor %}
+{% for t in tables or [] %}<details class="card" data-k="t{{ loop.index }}" {% if loop.first %}open{% endif %}><summary>{{ t.title }}<em>{{ t.rows|length }}</em></summary>
+{{ tbl(t, csrf) }}</details>{% endfor %}{% if charts %}<details class="card" data-k="charts" open><summary>Analytics<em>{{ charts|length }}</em></summary><div class="charts">{% for c in charts %}<figure><figcaption>{{ c.title }}</figcaption>{{ c.svg }}</figure>{% endfor %}</div></details>{% endif %}</main></div>
+<aside id="side" aria-label="Sections"><nav>{% for t in tabs %}<a href="{{ t.url }}" title="{{ t.label }}" style="--c:{{ t.color }}" {% if t.url == path %}aria-current="page"{% endif %}><i></i><span><b>{{ t.label }}</b><small>{{ t.mood }}</small></span></a>{% endfor %}
+{% if user %}<form method="post" action="/logout"><input type="hidden" name="_csrf" value="{{ csrf }}"><button class="ghost sm">Sign out ({{ user }})</button></form>{% else %}<a href="/login" style="--c:#475569"><i></i><span><b>Staff sign-in</b><small>slate: control</small></span></a>{% endif %}</nav></aside>
 {% if points is defined %}<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>{% endif %}<script src="/static/app.js"></script></body></html>
