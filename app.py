@@ -7,7 +7,7 @@ import config
 from core import vector, xmlio
 from core.cache import Cache
 from core.db import ENC, TABLES, Store
-from logic import charts as gx, decision, finance, mailer, optimize
+from logic import charts as gx, decision, finance, importer, mailer, optimize
 
 app = Flask(__name__)
 app.config.update(SECRET_KEY=config.SECRET_KEY, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
@@ -101,16 +101,16 @@ def dyn(k):
     return [r["v"] for r in db.q(sql)] or ["-"]
 def resolve(fields): return [(n, l, dyn(t[4:]) if isinstance(t, str) and t.startswith("sel:") else t) for n, l, t in fields]
 
-def apply(table, d):
+def apply(table, d, notify=True, code=None):
     """Single write path for online posts, API and offline sync (so indexing + notification always happen)."""
     if table == "cases":
-        d.update(code="RC-" + secrets.token_hex(3).upper(), status="present"); i = db.insert("cases", d)
-        db.insert("vec", {"case_id": i, "blob": vector.pack(vector.embed(profile(d)))}); mailer.notify(db, "client_entry", d["code"]); cache.drop("stats"); return i
+        d.update(code=code or "RC-" + secrets.token_hex(3).upper(), status="present"); i = db.insert("cases", d)
+        db.insert("vec", {"case_id": i, "blob": vector.pack(vector.embed(profile(d)))}); notify and mailer.notify(db, "client_entry", d["code"]); cache.drop("stats"); return i
     if table == "checkins":
         c = db.q("SELECT id FROM cases WHERE code=?", (d.get("code"),))
         if not c: return None
         db.insert("checkins", {"case_id": c[0]["id"], "kind": d["kind"], "note": d.get("note", "")})
-        db.update("cases", c[0]["id"], {"status": "present" if d["kind"] == "checkin" else "away"}); mailer.notify(db, d["kind"], d["code"]); cache.drop("stats"); return c[0]["id"]
+        db.update("cases", c[0]["id"], {"status": "present" if d["kind"] == "checkin" else "away"}); notify and mailer.notify(db, d["kind"], d["code"]); cache.drop("stats"); return c[0]["id"]
 
 def stats():
     def build():
@@ -346,14 +346,15 @@ def allocate():
 @need("staff", "finance")
 def staff():
     role = session["role"]; ts = sorted(ACCESS[role]); admin = role == "admin"
-    forms = [dict(title="Upload dataset (CSV or XML)", action="/staff/upload", file=True, submit="Upload", fields=[("table", "Table", ts), ("file", "File", "file")])]
+    forms = [dict(title="Upload dataset (CSV or XML)", action="/staff/upload", file=True, submit="Upload", fields=[("table", "Table", [t for t in importer.ORDER if t in ACCESS[role]]), ("mode", "Mode", ["Validate only", "Import"]), ("file", "CSV or XML file", "file")])]
     if admin:
         forms += [dict(title="Create user", action="/staff/user", submit="Create", fields=[("name", "User", "text"), ("role", "Role", ["staff", "field", "finance", "admin"]), ("pw", "Password (10+ chars)", "pw")])]
+        forms.append(dict(title="Load demo pack (fictional data, not for production)", action="/staff/demo", submit="Load demo", fields=[]))
         forms += [dict(title=f"Database: {op}", action=f"/staff/db/{op}", submit=op.title(), fields=[]) for op in ("check", "optimize", "backup")]
     forms.append(dict(title="Send queued notifications", action="/staff/mail", submit="Flush", fields=[]))
     return view("Staff and system", note=f"Role: {role}. Exports mask encrypted fields unless you are admin.", forms=forms, tables=[
         dict(title="Datasets", cols=["Table", "Rows", "CSV", "XML"], rows=[[t, one(f"SELECT COUNT(*) v FROM {t}"), dict(href=f"/staff/export/{t}.csv", text="CSV"), dict(href=f"/staff/export/{t}.xml", text="XML")] for t in ts]),
-        dict(title="Notification outbox", cols=["ID", "When", "To", "Subject", "Sent"], rows=[[r["id"], r["ts"], r["rcpt"], r["subject"], "yes" if r["sent"] else "queued"] for r in db.rows("outbox", limit=20)])])
+        dict(title="Import templates and dummy CSVs", cols=["Table", "Sample"], rows=[[t, dict(href=f"/staff/sample/{t}.csv", text="Download")] for t in importer.ORDER if t in ACCESS[role]]), dict(title="Notification outbox", cols=["ID", "When", "To", "Subject", "Sent"], rows=[[r["id"], r["ts"], r["rcpt"], r["subject"], "yes" if r["sent"] else "queued"] for r in db.rows("outbox", limit=20)])])
 
 @app.get("/staff/export/<t>.<fmt>")
 @need("staff", "finance")
@@ -367,14 +368,56 @@ def export(t, fmt):
     o = io.StringIO(); w = csv.DictWriter(o, fieldnames=list(rows[0]) if rows else ["id"]); w.writeheader(); w.writerows([{k: safe(v) for k, v in r.items()} for r in rows])
     return Response(o.getvalue(), mimetype="text/csv", headers=h)
 
+def run_import(t, rows, dry=False):
+    """Validate every row, skip duplicates, save the rest (unless dry). One summary notification per bulk import."""
+    done, skipped, errs = 0, 0, []
+    for n, raw in enumerate(rows[:5000], 2):
+        r, e = importer.check(t, raw, OPTS)
+        if not e and t in ("court", "fulfilment", "checkins"):
+            c = db.q("SELECT id FROM cases WHERE code=?", (r.get("code"),))
+            if c: r["case_id"] = c[0]["id"]
+            else: e.append("unknown case code (import cases first)")
+        if e: errs.append(f"row {n}: " + "; ".join(e)); continue
+        cols = [k for k in r if k in TABLES[t] and r[k] != ""]
+        dup = (t == "cases" and r.get("code") and db.q("SELECT 1 FROM cases WHERE code=?", (r["code"],))) or (t in importer.DEDUPE and db.q(f"SELECT 1 FROM {t} WHERE " + " AND ".join(f"{c}=?" for c in cols), [r[c] for c in cols]))
+        if dup: skipped += 1; continue
+        done += 1
+        if dry: continue
+        if t in ("cases", "checkins"): apply(t, clean(r), notify=False, code=r.get("code") if t == "cases" else None)
+        else:
+            for k, v in DEFAULT.get(t, {}).items(): r[k] = r.get(k) or v
+            db.insert(t, {k: v for k, v in r.items() if v != ""})
+    if done and not dry: mailer.notify(db, "bulk_import", f"{t}:{done}rows"); cache.drop("stats")
+    return done, skipped, errs
+
 @app.post("/staff/upload")
 @need("staff", "finance")
 def upload():
     t, f = request.form.get("table"), request.files.get("file")
-    if t not in ACCESS[session["role"]] or t in ("outbox", "users") or not f: abort(403)
-    raw = f.read(); rows = xmlio.loads(raw) if f.filename.lower().endswith(".xml") else list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
-    for r in rows[:5000]: db.insert(t, {k: v for k, v in r.items() if k not in ("id", "ts")})
-    app.logger.info("upload %s rows=%s by %s", t, len(rows), session["name"]); cache.drop("stats"); return redirect("/staff")
+    if t not in importer.ORDER or t not in ACCESS[session["role"]] or not f: abort(403)
+    raw = f.read()
+    try: rows = xmlio.loads(raw) if f.filename.lower().endswith(".xml") else list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
+    except Exception: abort(400, "Could not read the file. Use a UTF-8 CSV with a header row.")
+    dry = request.form.get("mode") != "Import"; done, skipped, errs = run_import(t, rows, dry)
+    app.logger.info("upload %s dry=%s ok=%s by %s", t, dry, done, session["name"])
+    return view(f"Import {'preview' if dry else 'result'}: {t}", kpis=[("Valid rows", done), ("Already present", skipped), ("Rejected", len(errs))],
+                note="Nothing was saved. Choose Import to save the valid rows." if dry else "Valid rows saved. Rejected rows were not.",
+                tables=[dict(title="Rejected rows", cols=["Reason"], rows=[[x] for x in errs[:100]])])
+
+@app.get("/staff/sample/<t>.csv")
+@need("staff", "finance")
+def sample(t):
+    if t not in importer.ORDER or t not in ACCESS[session["role"]]: abort(403)
+    return send_from_directory(os.path.join(app.root_path, "samples"), f"{t}.csv", as_attachment=True)
+
+@app.post("/staff/demo")
+@need("admin")
+def demo():
+    out = []
+    for t in importer.ORDER:
+        with open(os.path.join(app.root_path, "samples", f"{t}.csv"), encoding="utf-8") as fh: d, s, e = run_import(t, list(csv.DictReader(fh)))
+        out.append([t, d, s, len(e)])
+    return view("Demo pack loaded", note="Fictional data for testing. Do not use in real operations.", tables=[dict(title="Result", cols=["Table", "Imported", "Already present", "Rejected"], rows=out)])
 
 @app.post("/staff/user")
 @need("admin")
