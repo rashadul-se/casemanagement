@@ -55,3 +55,5 @@ td+td .ghost,.card>.ghost{margin:.5rem 1.1rem}
 :root{--p0:#0f766e;--p1:#1d4ed8;--p2:#c2410c;--p3:#7e22ce}.b0{fill:var(--p0)}.b1{fill:var(--p1)}.b2{fill:var(--p2)}.b3{fill:var(--p3)}.neg{fill:#b91c1c}
 .s0{stroke:var(--p0)}.s1{stroke:var(--p1)}.s2{stroke:var(--p2)}.s3{stroke:var(--p3)}.ln{fill:none;stroke:var(--p1);stroke-width:2.5}.ar{fill:var(--p1);opacity:.12}
 .empty td{color:var(--mu);text-align:center!important;display:table-cell}
+
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.9rem 1.5rem;margin:0;padding:0 1.1rem 1.1rem}.facts dt{font-size:.78rem;color:var(--mu)}.facts dd{margin:0;overflow-wrap:anywhere}.facts div:last-child{grid-column:1/-1}
