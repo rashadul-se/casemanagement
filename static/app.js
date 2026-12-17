@@ -1,4 +1,5 @@
-const $ = s => document.querySelector(s), net = $('#net');
+const stub = {setAttribute() {}, classList: {toggle() {}, contains() { return false; }}, dataset: {}, style: {}, set onclick(f) {}};
+const $ = s => document.querySelector(s) || stub, net = $('#net');
 
 // ---- UI: drawer, expand/collapse, density, remembered state, row clamping ----
 const side = $('#side'), scrim = $('#scrim'), ls = (k, v) => { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch (e) {} };
@@ -13,7 +14,7 @@ document.querySelectorAll('table[data-clamp]').forEach(t => {            // rend
   const r = [...t.tBodies[0].rows]; if (r.length <= 8) return; r.slice(8).forEach(x => x.hidden = true);
   const b = document.createElement('button'); b.className = 'ghost sm'; b.textContent = 'Show all ' + r.length; b.onclick = () => { r.forEach(x => x.hidden = false); b.remove(); }; t.parentElement.after(b);
 });
-const upd = () => { net.className = navigator.onLine ? 'ok' : 'bad' }; upd();
+const upd = () => { net.className = 'net ' + (navigator.onLine ? 'ok' : 'bad'); net.textContent = navigator.onLine ? 'Online' : 'Offline' }; upd();
 const get = () => JSON.parse(localStorage.getItem('queue') || '[]'), put = q => localStorage.setItem('queue', JSON.stringify(q));
 const esc = s => String(s).replace(/[<>&'"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&apos;','"':'&quot;'}[c]));
 document.querySelectorAll('form[data-offline]').forEach(f => f.addEventListener('submit', e => {
@@ -32,3 +33,5 @@ const m = $('#map'); if (m && window.L) {
   JSON.parse(m.dataset.points).forEach(p => L.circleMarker([p.lat, p.lon], {radius: 6 + 3 * Math.sqrt(p.n), color: '#1d4ed8'}).bindTooltip(p.name + ': ' + p.n).addTo(map));
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+
+if (innerWidth < 1280) document.querySelectorAll('.fin details.card').forEach(d => { if (!((pk + d.dataset.k) in ui)) d.open = false; });
