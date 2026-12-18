@@ -1,4 +1,4 @@
-import sqlite3
+import sqlite3, threading
 from cryptography.fernet import Fernet
 from werkzeug.security import generate_password_hash
 
@@ -25,17 +25,21 @@ NUM = {"qty", "min_qty", "cost", "capacity", "goal", "raised", "debit", "credit"
 ENC = {"cases": {"name", "notes"}, "checkins": {"note"}, "court": {"note"}}  # field-level encryption (Fernet)
 
 class Store:
-    def __init__(self, path, key): self.path, self.f = path, Fernet(key)
+    def __init__(self, path, key): self.path, self.f, self.local = path, Fernet(key), threading.local()
     def c(self):
-        c = sqlite3.connect(self.path, timeout=10); c.row_factory = sqlite3.Row
-        c.execute("PRAGMA journal_mode=WAL"); c.execute("PRAGMA foreign_keys=ON"); return c
+        """One long-lived connection per thread: no reconnect or PRAGMA cost per query."""
+        c = getattr(self.local, "c", None)
+        if c is None:
+            c = self.local.c = sqlite3.connect(self.path, timeout=15); c.row_factory = sqlite3.Row
+            for p in ("journal_mode=WAL", "synchronous=NORMAL", "foreign_keys=ON", "temp_store=MEMORY", "cache_size=-20000", "mmap_size=268435456"): c.execute("PRAGMA " + p)
+        return c
     def init(self, admin_pw):
         with self.c() as c:
             for t, cols in TABLES.items():
                 d = ",".join(f"{k} {'INTEGER' if k in INT else 'REAL' if k in NUM else 'BLOB' if k == 'blob' else 'TEXT'}" for k in cols)
                 c.execute(f"CREATE TABLE IF NOT EXISTS {t}(id INTEGER PRIMARY KEY, ts TEXT DEFAULT CURRENT_TIMESTAMP, {d})")
-            for ix in ("checkins(case_id)", "decisions(case_id)", "cases(code)", "journal(account)", "seen(ukey)"):
-                c.execute(f"CREATE INDEX IF NOT EXISTS i_{ix.split('(')[0]}_{ix.split('(')[1][:-1]} ON {ix}")
+            for i, ix in enumerate(("checkins(case_id,id)", "decisions(case_id,id)", "cases(code)", "cases(status)", "cases(origin)", "journal(account)", "seen(ukey)", "vec(case_id)", "inventory(item)", "users(name)")):
+                c.execute(f"CREATE INDEX IF NOT EXISTS ix{i} ON {ix}")
             if not c.execute("SELECT 1 FROM users").fetchone():
                 c.execute("INSERT INTO users(name,pw,role) VALUES('admin',?,'admin')", (generate_password_hash(admin_pw),))
     def _enc(self, t, d):

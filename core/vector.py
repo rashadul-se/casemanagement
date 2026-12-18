@@ -1,4 +1,4 @@
-import hashlib, zlib
+import hashlib, threading, zlib
 import numpy as np
 D = 128
 def embed(text):
@@ -15,3 +15,21 @@ def search(q, items, k=5):
     s = np.stack([unpack(b) for _, b in items]) @ q                        # one matrix product = all cosines
     top = np.argpartition(-s, min(k, len(s)) - 1)[:k]
     return [(items[i][0], float(s[i])) for i in sorted(top, key=lambda i: -s[i])]
+
+class Index:
+    """In-memory matrix of unit vectors, loaded incrementally. A search is one matrix product; SQLite blobs are never re-read."""
+    def __init__(self, cap=50000): self.ids, self.m, self.last, self.cap, self.lock = np.zeros(0, np.int64), np.zeros((0, D), np.float32), 0, cap, threading.Lock()
+    def sync(self, db):
+        while True:
+            rows = db.q("SELECT id,case_id,blob FROM vec WHERE id>? ORDER BY id LIMIT 20000", (self.last,))
+            if not rows: return
+            with self.lock:
+                self.m = np.vstack([self.m, np.stack([unpack(r["blob"]) for r in rows])])[-self.cap:]
+                self.ids = np.concatenate([self.ids, [r["case_id"] for r in rows]])[-self.cap:]; self.last = rows[-1]["id"]
+    def search(self, q, k=5, skip=None):
+        m, ids = self.m, self.ids
+        if not len(ids): return []
+        s = m @ q
+        if skip is not None: s[ids == skip] = -2
+        k = min(k, len(s)); top = np.argpartition(-s, k - 1)[:k]
+        return [(int(ids[i]), float(s[i])) for i in sorted(top, key=lambda i: -s[i]) if s[i] > -2]
