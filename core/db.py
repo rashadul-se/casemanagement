@@ -1,4 +1,4 @@
-import sqlite3, threading
+import fcntl, sqlite3, threading
 from cryptography.fernet import Fernet
 from werkzeug.security import generate_password_hash
 
@@ -31,10 +31,15 @@ class Store:
         c = getattr(self.local, "c", None)
         if c is None:
             c = self.local.c = sqlite3.connect(self.path, timeout=15); c.row_factory = sqlite3.Row
-            for p in ("journal_mode=WAL", "synchronous=NORMAL", "foreign_keys=ON", "temp_store=MEMORY", "cache_size=-20000", "mmap_size=268435456"): c.execute("PRAGMA " + p)
+            for p in ("synchronous=NORMAL", "foreign_keys=ON", "temp_store=MEMORY", "cache_size=-20000", "mmap_size=268435456"): c.execute("PRAGMA " + p)
         return c
     def init(self, admin_pw):
+        """gunicorn boots several workers at once; a file lock lets exactly one create the schema / switch to WAL at a time."""
+        with open(self.path + ".lock", "w") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX); self._init(admin_pw)
+    def _init(self, admin_pw):
         with self.c() as c:
+            c.execute("PRAGMA journal_mode=WAL")
             for t, cols in TABLES.items():
                 d = ",".join(f"{k} {'INTEGER' if k in INT else 'REAL' if k in NUM else 'BLOB' if k == 'blob' else 'TEXT'}" for k in cols)
                 c.execute(f"CREATE TABLE IF NOT EXISTS {t}(id INTEGER PRIMARY KEY, ts TEXT DEFAULT CURRENT_TIMESTAMP, {d})")
