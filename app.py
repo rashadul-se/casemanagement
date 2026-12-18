@@ -175,12 +175,17 @@ def healthz(): db.q("SELECT 1"); return "ok"
 def sw(): return send_from_directory("static", "sw.js", mimetype="text/javascript")
 
 # ---------- on-field ----------
+def new_case_form():
+    return dict(title="Enter new case", action="/onfield/new", offline="cases", submit="Save case", fields=[("origin", "Origin", OPTS["origin"]), ("age_band", "Age band", OPTS["age_band"]),
+        ("group_tag", "Group", OPTS["group_tag"]), ("psych", "Psychological level", OPTS["psych"]), ("risk", "Risk", OPTS["risk"]),
+        ("name", "Name (optional, encrypted)", "text"), ("notes", "Details / notes (optional, encrypted)", "text")])
+
 @app.get("/onfield")
 @need("field", "staff")
 def onfield():
     codes = dyn("code")
     return view("On-field desk", note="Taps and selects only. Works offline and syncs when the signal returns.", forms=[
-        dict(title="New client entry", action="/onfield/new", offline="cases", submit="Register", fields=[("origin", "Origin", OPTS["origin"]), ("age_band", "Age band", OPTS["age_band"]), ("group_tag", "Group", OPTS["group_tag"]), ("psych", "Psychological level", OPTS["psych"]), ("risk", "Risk", OPTS["risk"]), ("name", "Name (optional, encrypted)", "text")]),
+        new_case_form(),
         dict(title="Check-in / check-out", action="/onfield/check", offline="checkins", submit="Record", fields=[("code", "Case", codes), ("kind", "Action", OPTS["kind"]), ("note", "Note (optional)", "text")])])
 
 @app.post("/onfield/new")
@@ -206,7 +211,7 @@ def sync():
 def cases():
     rs = db.q("SELECT c.id,c.code,c.origin,c.age_band,c.group_tag,c.status,c.psych,c.risk,(SELECT outcome FROM decisions d WHERE d.case_id=c.id ORDER BY d.id DESC LIMIT 1) o FROM cases c ORDER BY c.id DESC LIMIT 300")
     eco = eco_scores([r["id"] for r in rs])
-    return view("Cases", tables=[dict(title="Latest cases", cols=["Code", "Origin", "Age", "Group", "Status", "Psych", "Risk", "Eco %", "Decision"],
+    return view("Cases", forms=[new_case_form()], tables=[dict(title="Latest cases", cols=["Code", "Origin", "Age", "Group", "Status", "Psych", "Risk", "Eco %", "Decision"],
         rows=[[dict(href=f"/case/{r['id']}", text=r["code"]), r["origin"], r["age_band"], r["group_tag"], r["status"], r["psych"], r["risk"], dict(bar=eco[r["id"]]["overall"], max=100), r["o"] or "undecided"] for r in rs])])
 
 @app.get("/case/<int:i>")
