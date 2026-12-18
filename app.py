@@ -7,7 +7,7 @@ import config
 from core import vector, xmlio
 from core.cache import Cache
 from core.db import ENC, TABLES, Store
-from logic import charts as gx, decision, finance, importer, mailer, optimize, procedure
+from logic import charts as gx, decision, ecosystem, finance, importer, mailer, optimize, procedure
 
 app = Flask(__name__)
 app.config.update(SECRET_KEY=config.SECRET_KEY, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
@@ -205,8 +205,9 @@ def sync():
 @need("field", "staff")
 def cases():
     rs = db.q("SELECT c.id,c.code,c.origin,c.age_band,c.group_tag,c.status,c.psych,c.risk,(SELECT outcome FROM decisions d WHERE d.case_id=c.id ORDER BY d.id DESC LIMIT 1) o FROM cases c ORDER BY c.id DESC LIMIT 300")
-    return view("Cases", tables=[dict(title="Latest cases", cols=["Code", "Origin", "Age", "Group", "Status", "Psych", "Risk", "Decision"],
-        rows=[[dict(href=f"/case/{r['id']}", text=r["code"]), r["origin"], r["age_band"], r["group_tag"], r["status"], r["psych"], r["risk"], r["o"] or "undecided"] for r in rs])])
+    eco = eco_scores([r["id"] for r in rs])
+    return view("Cases", tables=[dict(title="Latest cases", cols=["Code", "Origin", "Age", "Group", "Status", "Psych", "Risk", "Eco %", "Decision"],
+        rows=[[dict(href=f"/case/{r['id']}", text=r["code"]), r["origin"], r["age_band"], r["group_tag"], r["status"], r["psych"], r["risk"], dict(bar=eco[r["id"]]["overall"], max=100), r["o"] or "undecided"] for r in rs])])
 
 @app.get("/case/<int:i>")
 @need("field", "staff")
@@ -224,14 +225,15 @@ def case(i):
         st = d["reviewer"] or ("PENDING 2nd review" if d["outcome"] in decision.NEEDS_SECOND else "-")
         act = dict(post=f"/decision/{d['id']}/confirm", text="Confirm as reviewer") if st.startswith("PENDING") and session["role"] == "admin" and d["decider"] != me else ""
         drows.append([d["ts"], d["outcome"], d["decider"], st, d["reasons"], act])
+    eco = eco_scores([i])[i]
     restricted = c["group_tag"] == "survivor" and session["role"] == "field"   # S4 pathway: field workers see the code only
     facts = [("Case code", c["code"]), ("Name", "Restricted" if restricted else c["name"]), ("Origin", c["origin"]), ("Age band", c["age_band"]), ("Group", c["group_tag"]),
              ("Status", c["status"]), ("Registered", c["ts"]), ("Story / notes", "Restricted (survivor pathway)" if restricted else c["notes"])]
-    return view(f"Case {c['code']}", facts=facts, kpis=[("Status", c["status"]), ("Psych level", c["psych"]), ("Risk", c["risk"]), ("Advisory outcome", rec)],
+    return view(f"Case {c['code']}", facts=facts, kpis=[("Status", c["status"]), ("Psych level", c["psych"]), ("Risk", c["risk"]), ("Ecosystem", f"{eco['overall']}%"), ("Advisory outcome", rec)],
         note="Advisory only. A person decides; refusals need written reasons, a second reviewer and appeal notice.",
         forms=[dict(title="Record decision", action=f"/case/{i}/decide", submit="Save decision", fields=[("outcome", "Outcome (advisory first)", [rec] + [o for o in decision.RANK if o != rec]), ("reason", "Written reason", "text")]),
                dict(title="Adjust psychological level", action=f"/case/{i}/psych", submit="Update", fields=[("psych", "Level (step-down: one at a time)", OPTS["psych"]), ("reason", "Reason (encrypted)", "text")])],
-        tables=[dict(title="Reasons and principles", cols=["Principle / theory", "Rationale"], rows=[list(w) for w in why]),
+        tables=[eco_table(eco), dict(title="Reasons and principles", cols=["Principle / theory", "Rationale"], rows=[list(w) for w in why]),
                 dict(title=f"Similar past cases (precedent leans: {top})", cols=["Code", "Origin", "Decision", "Similarity"], rows=[[p["code"], p["origin"], p["o"] or "undecided", p["s"]] for p in prec]),
                 dict(title="Decision history", cols=["When", "Outcome", "By", "Review", "Reasons", ""], rows=drows),
                 dict(title="Check-in timeline", cols=["When", "Event", "Note"], rows=[[r["ts"], r["kind"], r["note"]] for r in db.rows("checkins", "case_id=?", (i,), limit=30)]),
@@ -274,7 +276,7 @@ def dashboard():
     f = finance.statements(db.q("SELECT account,SUM(debit) d,SUM(credit) c FROM journal GROUP BY account"))
     return view("Decision dashboard", kpis=[("Cases", s["cases"]), ("Awaiting decision", len(todo)), ("Awaiting 2nd review", s["pending"]), ("Pending board bills", money(one("SELECT SUM(bill) v FROM board WHERE status='pending'"))), ("Cash position", money(f["inflow"] - f["outflow"]))],
         tables=[dict(title="Decision queue (priority order)", cols=["Case", "Psych", "Risk", "Age", "Priority"], rows=[[dict(href=f"/case/{r['id']}", text=r["code"]), r["psych"], r["risk"], r["age_band"], optimize.priority(r)] for r in todo[:25]]),
-                dict(title="Outcomes", cols=["Outcome", "Count"], rows=bar(s["by_outcome"])), dict(title="Psychological levels", cols=["Level", "Count"], rows=bar(s["by_psych"])),
+                *eco_tables(), dict(title="Outcomes", cols=["Outcome", "Count"], rows=bar(s["by_outcome"])), dict(title="Psychological levels", cols=["Level", "Count"], rows=bar(s["by_psych"])),
                 dict(title="Age bands", cols=["Band", "Count"], rows=bar(s["by_age"])), dict(title="Origins", cols=["Origin", "Count"], rows=bar(s["by_origin"])),
                 dict(title="Low stock (reorder)", cols=["Item", "On hand", "Minimum", "Suggested order"], rows=[[r["item"], r["q"], r["m"], optimize.reorder(r["q"], r["m"])] for r in low]),
                 dict(title="Fundraising", cols=["Raised vs goal"], rows=[[dict(bar=s["raised"], max=s["goal"] or 1)]])])
@@ -318,6 +320,32 @@ def module(name):
         if name == "fundraising": forms.append(dict(title="Record donation (anonymous)", action="/act/donate", submit="Record", fields=[("campaign", "Campaign", dyn("campaign")), ("amount", "Amount", ["10", "50", "100", "500"])]))
         if name == "fulfilment": forms.append(dict(title="Allocate stock by priority", action="/act/allocate", submit="Allocate", fields=[]))
     return view(title, forms=forms, tables=tables)
+
+def eco_scores(ids):
+    """Batch ecosystem scores for many cases with 5 queries (no per-case lookups)."""
+    if not ids: return {}
+    ph = ",".join("?" * len(ids)); latest = lambda t, col: {r["case_id"]: r for r in db.q(f"SELECT x.* FROM {t} x JOIN (SELECT case_id,MAX(id) m FROM {t} WHERE case_id IN ({ph}) GROUP BY case_id) y ON y.m=x.id", ids)}
+    cs = {r["id"]: r for r in db.q(f"SELECT id,origin,age_band,group_tag,status,psych,risk FROM cases WHERE id IN ({ph})", ids)}; ful = {}
+    for r in db.q(f"SELECT case_id,item,status FROM fulfilment WHERE case_id IN ({ph})", ids): ful.setdefault(r["case_id"], []).append(r)
+    dec, court = latest("decisions", "outcome"), latest("court", "stage")
+    recent = {r["case_id"] for r in db.q(f"SELECT DISTINCT case_id FROM checkins WHERE case_id IN ({ph}) AND ts>=date('now','-30 day')", ids)}
+    peers = {r["origin"]: r["n"] for r in db.q("SELECT origin,COUNT(*) n FROM cases GROUP BY origin")}
+    return {i: ecosystem.score(c, ful.get(i, []), dec.get(i), court[i]["stage"] if i in court else None, i in recent, peers.get(c["origin"], 1) - 1) for i, c in cs.items()}
+
+def eco_table(e):
+    return dict(title=f"Ecosystem coverage: {e['overall']}%", cols=["Layer", "Coverage %", "Status", "To improve"],
+                rows=[[l, dict(bar=p, max=100), ecosystem.label(p), "-" if p >= 75 else ecosystem.HINT[l]] for l, p in e["layers"].items()])
+
+def eco_tables():
+    def build():
+        rs = db.q("SELECT id,code FROM cases ORDER BY id DESC LIMIT 900"); sc = eco_scores([r["id"] for r in rs])
+        if not sc: return None
+        return dict(avg={l: round(sum(x["layers"][l] for x in sc.values()) / len(sc)) for l in ecosystem.LAYERS}, overall=round(sum(x["overall"] for x in sc.values()) / len(sc)),
+                    low=[[r["id"], r["code"], sc[r["id"]]["overall"]] for r in sorted(rs, key=lambda r: sc[r["id"]]["overall"])[:10]])
+    e = cache.get_or_set("eco", 30, build)
+    if not e: return []
+    return [dict(title=f"Ecosystem coverage, all cases: {e['overall']}%", cols=["Layer", "Average %"], rows=[[l, dict(bar=p, max=100)] for l, p in e["avg"].items()]),
+            dict(title="Lowest ecosystem coverage", cols=["Case", "Coverage %"], rows=[[dict(href=f"/case/{i}", text=c), dict(bar=p, max=100)] for i, c, p in e["low"]])]
 
 def judicial_list(can):
     g = request.args; stage, code, when = g.get("stage", "All"), g.get("code", "All"), g.get("when", "All"); today = time.strftime("%Y-%m-%d"); w, a = [], []
